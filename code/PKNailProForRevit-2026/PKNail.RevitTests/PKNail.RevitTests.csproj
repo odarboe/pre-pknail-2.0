@@ -1,0 +1,61 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Phase 2: tests that run INSIDE Revit 2026 against the real Revit API (ricaun.RevitTest starts
+       Revit and loads this assembly into it). Not part of the hosted CI lane: running them needs a
+       machine with a licensed Revit 2026. Run with:
+         powershell -File scripts/run-revit-tests.ps1
+       The script builds outside the repo. A plain "dotnet test" here rebuilds PKNailForRevit\bin\Debug,
+       which makes the next Revit start stop on an add-in trust prompt and the run time out. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>PKNail.RevitTests</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="NUnit" Version="3.13.3" />
+    <PackageReference Include="ricaun.RevitTest.TestAdapter" Version="1.11.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PKNailForRevit\PKNailForRevit.csproj" />
+    <ProjectReference Include="..\PKNail.AiImport\PKNail.AiImport.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="RevitAPI">
+      <HintPath>..\RevitAPI\RevitAPI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="RevitAPIUI">
+      <HintPath>..\RevitAPI\RevitAPIUI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- The plugin looks for its shipped families in a RevitFiles folder next to (or above) its own
+       assembly, so the families and PKNAIL templates travel with the test output. -->
+  <ItemGroup>
+    <None Include="..\PKNailForRevit\RevitFiles\Imperial\PKNail*.rfa" Link="RevitFiles\Imperial\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\PKNailForRevit\RevitFiles\Metric\PKNail*.rfa" Link="RevitFiles\Metric\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\PKNailForRevit\RevitFiles\Imperial\PKNailProForRevit.rte" Link="RevitFiles\Imperial\PKNailProForRevit.rte" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\PKNailForRevit\RevitFiles\Metric\PKNailProForRevit.rte" Link="RevitFiles\Metric\PKNailProForRevit.rte" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- AI-engine sample files (contract v2.0 / v2.1) the import is checked against. -->
+  <ItemGroup>
+    <None Include="..\..\..\docs\ai_engine_pknail_results.v2.example.json" Link="Fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\docs\ai_engine_pknail_results.v2.1.example.json" Link="Fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\docs\October5\*_ai_pknail_v2.json" Link="Fixtures\October5\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\docs\October31\*.json" Link="Fixtures\October31\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
