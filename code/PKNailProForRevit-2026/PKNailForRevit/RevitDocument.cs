@@ -3695,9 +3695,12 @@ namespace PKNailForRevit
                     {
                         // Create a new level from the floor to floor elevation
                         double levelElevation = ld.ProjectElev.ValueRevitInternal;
+                        // Level.Create takes the elevation in Revit internal units (feet), the same value
+                        // the existing-level branch below writes to Level.Elevation. It must not be set
+                        // again through the LEVEL_ELEV parameter as text: SetValueString reads the number
+                        // in the project's display units, so in a metric project 9.02 (feet) became
+                        // 9.02 mm and every new level landed at the bottom (plan Q24).
                         Level newLevel = Level.Create(doc, levelElevation);
-                        Parameter elevationPara = newLevel.get_Parameter(BuiltInParameter.LEVEL_ELEV);
-                        elevationPara.SetValueString(levelElevation.ToString());
                         newLevel.Name = ld.Name;
                         ld.ElementId = newLevel.Id.ToString();
 
