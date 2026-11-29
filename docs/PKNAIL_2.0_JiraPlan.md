@@ -7,7 +7,8 @@
 - **Owner:** PointKnown LLC (Jim Foster) · MVP partner: Cognixlab
 - **Source brief:** `docs/PKNAil 2.0 Feasilbilty and Architecture Brief.pdf`
 - **Field contract:** `docs/PKNAIL_Fields.md`
-- **AI-engine sample output:** `docs/ai_engine_pknail_results.json`
+- **Current JSON contract:** `docs/ai_engine_pknail_schema_v2.1.md` (v2.0: `docs/ai_engine_pknail_schema_v2.md`)
+- **Original v1 sample output:** `docs/ai_engine_pknail_results.json` (superseded; no longer produced by the AI engine)
 - **Code root:** `code/PKNailProForRevit-2026`
 - **Legacy starting CSV:** `docs/jira_import_tickets.csv` (superseded by this plan for the Revit side)
 
@@ -394,7 +395,7 @@ net8.0 test project + in-process `IProjectModel` fake exist.
 | 4   | 2   | Mapping Layer (Detected\* → PKNAIL params)    | Pure mapping + unit conversion + intent snapping, unit-tested             | commit |
 | 5   | 3   | Headless Execution Bridge (`AiModelImporter`) | Dialog-free, rangefinder-free JSON-driven placement path + ribbon command | commit |
 | 6   | 4   | Levels Generation                             | Levels created from `DetectedLevel`                                       | commit |
-| 7   | 5   | Wall Generation (polyline + joins)            | Closed orthogonal walls within ~1″, clean joins (**Q1-gated**)            | commit |
+| 7   | 5   | Wall Generation (polyline + joins)            | Closed orthogonal walls within ~1″, clean joins (Q1 resolved by the v2 contract)            | commit |
 | 8   | 6   | Openings (doors/windows)                      | Hosted openings placed with correct family/dims/orientation               | commit |
 | 9   | 7   | Validation, Logging & Human-in-Loop           | Confidence flags, halt/skip, import report, accuracy metrics              | commit |
 | 10  | 10  | Coordinate System & Project Origin            | Import origin/orientation handling; `Set Coord Sys` interaction defined   | commit |
@@ -419,11 +420,12 @@ Acceptance criteria · Commit gate.**
 > release-blocking) **→ 11d → 11c → 11e** (incremental, may land post-release). The same working
 > agreement applies — implement, test, manual-verify, confirm, then one focused commit per sub-epic.
 
-> ### Delivery status (as of 2026-07-23)
+> ### Delivery status (as of 2026-11-07)
 >
-> The end-to-end AI-JSON import path is **built, tested, and verified in live Revit 2026**
-> (`new_final_combined_pknail.json` → 9 walls + 3 windows, 0 failures). Test suites: **44 unit +
-> 32 integration**, all green.
+> The end-to-end AI-JSON import path is **built, tested, and verified in live Revit 2026** on the
+> default imperial template and the PKNAIL metric template. Files with wall coordinates (contract
+> v2.0 / v2.1) are drawn by Direct Build (Epic 13). Test suites recorded on 2026-11-07: **157 unit +
+> 72 integration**, all green.
 >
 > | Epic | Status | Notes |
 > | --- | --- | --- |
@@ -434,19 +436,21 @@ Acceptance criteria · Commit gate.**
 > | 3 Bridge | ✅ committed | `AiModelImporter` + ribbon + .NET 8 runtime hardening |
 > | 4 Levels | ✅ done | in the bridge (merge-into-existing-levels); verified in Revit |
 > | 5 Walls | ✅ done | **v2 absolute endpoints** resolved the Q1 blocker; direct placement |
-> | 6 Openings | ✅ committed | hosted via the **1.0 engine flow** (`ActivateWallById` → `SurveyWallHostedObject`, hinge/swing/facing + family-def); direct-hosting fallback when no PKNAIL family loaded (R4). Verified in Revit. |
+> | 6 Openings | ✅ committed | hosted via the **1.0 engine flow** (`ActivateWallById` → `SurveyWallHostedObject`, hinge/swing/facing + family-def); direct-hosting fallback when no PKNAIL family loaded (R4). Verified in Revit. **For v2/v2.1 files this flow was replaced by Direct Build (Epic 13);** it remains only on the import paths scheduled for removal in Phase 2 (P5). |
 > | 7 Validation/logging | ✅ committed | warnings collected into the report; duplicate Type Mark fixed. **Deferred: 7.3 visual highlight/zoom, 7.4 accuracy-metrics harness.** |
 > | 10 Coord system/origin | ✅ committed | deterministic re-based origin (documented in report) + default project name; Set Coord Sys stays a manual step (Q13) |
 > | 8 Packaging | ✅ committed | manifest updated for 2.0 (Revit 2026, new upgrade code, ships `PKNail.AiImport.dll`) + user/dev docs. **MSI build + code-signing + clean-VM install remain PointKnown release steps** (no WiX toolset in the dev env). |
 > | 11 Production Hardening | ✅ committed | 11a `66f193d` (Revit integration CI lane + path filters), 11b `82e4205` (activation geometry extracted + unit-tested), 11d `8e9d51d` (nullable + analyzer baseline), 11c `abb72d8` (transaction scope + AI-import surface), 11e `740756d` (interface segregation); 11e.3 (auto-load PKNAIL families) landed in 13b.7. The self-hosted Revit lane needs a runner with Revit 2026 and the licensing DLL. |
 > | 12 Opening bug fixes | ✅ superseded / done for v2 files | 12a, 12b, 12d superseded by Direct Build (Epic 13); 12c delivered in 13b.1; 12e's per-wall interior side delivered by the Direct Build planner. Open: Q15 (double-window merge policy). Repro data: commit `83b6afd`. |
-> | 13 Direct Build | ✅ committed + verified in Revit (2026-11-07) | v2/v2.1 files bypass the survey engine; 137 unit + 71 integration tests green. First Revit run found the door-size dialog problem; fixed in 13.8, re-test pending. Supersedes 12a/12b/12d for v2 files (see Epic 13). Contract v2.1 sent to the AI team (Q16). |
-> | 13b Revit-check fixes | ✅ committed + verified in Revit (2026-11-07), pushed | Family chosen from `OpeningType` / `FamilyDefIdx` (Q20), hinge convention confirmed (Q19), no duplicate PKNail parameters, parameters + default 3D view ensured before any command, PKNAIL families and survey sprites auto-loaded on stock templates (Q14). Verified on the default imperial template and the PKNAIL metric template. 157 unit + 72 integration tests green. Open: Q21 (1.0 Activate Wall re-host mirroring at a T-junction). |
+> | 13 Direct Build | ✅ committed + verified in Revit (2026-11-07) | v2/v2.1 files bypass the survey engine; 137 unit + 71 integration tests green at the Epic 13 commit. First Revit run found the door-size dialog problem; fixed in 13.8, then corrected in Epic 13b. Supersedes 12a/12b/12d for v2 files (see Epic 13). Contract v2.1 sent to the AI team (Q16). |
+> | 13b Revit-check fixes | ✅ committed + verified in Revit (2026-11-07), pushed | Family chosen from `OpeningType` / `FamilyDefIdx` (Q20), hinge convention confirmed (Q19), no duplicate PKNail parameters, parameters + default 3D view ensured before any command, PKNAIL families and survey sprites auto-loaded on stock templates (Q14). Verified on the default imperial template and the PKNAIL metric template. 157 unit + 72 integration tests green. Q21 (1.0 Activate Wall re-host mirroring at a T-junction) was not reproduced on 2026-11-07 and was re-opened on 2026-11-29 after a code review; see §6. |
 >
 > Epics 4/5/6 were delivered as part of the v2-contract and bridge commits (the real data required
 > absolute placement) rather than as separate commits. The audit gaps #1–#5 (opening-engine reuse,
 > re-import guard, metering, out-of-bounds, WallState tagging) landed in the openings commit.
 
+> _Historical note (Phase 1 planning). Q1 was resolved by the v2 contract; the note below is kept for the record._
+>
 > **Sequencing (CONFIRMED).** **Epic 9 runs first** (after the Epic 0 baseline) — the no-Revit test
 > project + in-process `IProjectModel` fake are prerequisites for honoring the test gate on every later
 > epic. The **Q1 wall-geometry blocker gates only Epic 5 (and the wall-loop portion of Epic 7)**; Epics
@@ -1443,6 +1447,91 @@ steps.
 
 ---
 
+## 4c. Phase 2 — Beta plan (decided 2026-11-29)
+
+Phase 1 was a proof of concept. Phase 2 delivers a **beta for a small group of PointKnown's pilot
+users** in 14 weeks, on the same weeks as the AI team's Phase 2 delivery timeline: three four-week
+milestones and a two-week pilot period. One plugin developer, full-time.
+
+### What a code review on 2026-11-29 found (by reading; nothing was built or run)
+
+- There are **three import paths**: Direct Build (every v2/v2.1 file), the v1 survey chain
+  (`AiModelImporter`, files without wall coordinates), and `ImportAbsolute` (unreachable from the
+  ribbon; used only by integration tests).
+- Direct Build still uses 1.0 pieces: `LevelsData` for levels, wall-type lookup, the `WallState`
+  marker, the PKNail shared parameters, survey-family metadata, and metering through `TheApp.Instance`.
+- The 1.0 engine is one class of about 7,160 lines whose tools share about 3,300 lines of
+  wall-topology code. None of the legacy test projects build today.
+- The 116 1.0 reference cases (`PKNailForRevit.TestRunner/tests`) were recorded on Revit 2017 with
+  305 mouse picks at fixed screen pixels. Replaying all of them inside Revit 2026 is estimated at
+  50-75 developer-days.
+- 36 of the 48 integration test methods call `AiModelImporter`; some guard behaviour Direct Build
+  still needs (warning capture, rollback, metering veto).
+
+### Decisions
+
+| #   | Decision |
+| --- | --- |
+| P1  | Rangefinder workflows are frozen legacy: kept in code (Q6), not tested, not promised for the beta. |
+| P2  | Beta = pilot for a few PointKnown users, Revit 2026 only. |
+| P3  | One plugin developer, 14 weeks; milestones at weeks 4, 8, 12; pilot in weeks 13-14. |
+| P4  | Input stays a JSON file imported from disk. No API calls from Revit in the beta. |
+| P5  | Direct Build is the only import path (contract v2.0+). The v1 survey chain and `ImportAbsolute` are removed after their guard tests are ported. Files without wall coordinates are refused with a clear message. |
+| P6  | The next contract version is agreed with the AI team by the end of week 4, additive on v2.1: stable IDs for walls and openings, host-wall links, confidence, supporting source IDs. |
+| P7  | One floor per file. Straight walls at any angle; curved walls are reported as unsupported. |
+| P8  | 1.0 tools supported on imported models: Set Coord Sys, Activate Wall, manual capture of walls, doors and windows, Convert Walls, Copy Level-to-Level (as-is; limits documented). Capture Line and generic wall-hosted objects stay available but are not promised. |
+| P9  | The pilot build is time-limited, with licensing and metering off. This sets Q4 aside for the pilot only. |
+| P10 | 1.0 reference cases: all 116 running on Revit 2026 is the goal; about 50 by week 12 (about 30 developer-days), the rest after the beta. No reference result is changed without PointKnown's confirmation. |
+| P11 | The 1.0 engine changes only through small named fixes, each made after the reference cases for that area are running. No restructuring of `RevitDocument` during the beta. |
+| P12 | Selecting an imported wall never changes its geometry (Activate Wall and keypad navigation). |
+| P13 | Imported elements carry the AI engine's ID in a dedicated PKNAIL parameter. |
+| P14 | Update in place by ID (re-importing a floor into a model that already holds it, keeping the user's corrections) replaces the confidence review aids. It is built only if the AI team confirms stable IDs by week 4, and it is the first item cut if the plan slips. Until then Q5 stands. |
+| P15 | Both the default imperial template and the PKNAIL metric template are tested. |
+| P16 | Cognixlab builds the installer; PointKnown provides the certificate and signs it. |
+| P17 | Whether to go further than P11 (rewrite or restructure the 1.0 engine) is decided at the end of week 2, with evidence from real runs on Revit 2026. Recommendation as of 2026-11-29: grow new tested code around Direct Build and keep the 1.0 engine fenced. |
+
+Update-in-place rules (P14): unchanged elements are left alone; changed ones are updated unless the
+user edited them, in which case the user's version is kept and the conflict is reported; new ones
+are added; elements missing from the new file are reported, never deleted.
+
+### Milestones
+
+| Weeks | Plugin work | Expected output |
+| --- | --- | --- |
+| 1-2   | Build-health baseline. Tests running inside Revit 2026; AI Import checked on every sample file on both templates. First 10 reference cases replayed. Contract proposal sent. | Safety net running; evidence report; decision P17. |
+| 3-4   | 24 pick-free reference cases running. Guard tests ported, old import paths removed (P5). Contract agreed and frozen (P6). AI ID parameter (P13). | **Milestone 1.** One import path, contract agreed, about 34 of 116 reference cases running. |
+| 5-6   | AI Import separated from the 1.0 pieces it borrows. Reader and contract tests for the new fields. Reference cases for Activate Wall and T-junctions. | AI Import on its own tested code; new-contract files import. |
+| 7-8   | P12 fixes and flip state kept across a wall split (Q21). Host-wall links used for placement; IDs and confidence on elements and in the report. Angled walls checked. | **Milestone 2.** Connected layouts import and can be corrected with the 1.0 tools; about 45 reference cases running. |
+| 9-10  | Update in place (P14), or review aids. Time-limited pilot build (P9). Installer (P16). | Feature-complete build with installer. |
+| 11-12 | Release candidate. Full regression on both templates. AI release-candidate export imported and checked with the AI team. User guide and known limits. | **Milestone 3.** Demonstrated in Revit with the final AI engine. |
+| 13-14 | Install with pilot users. Fixes only. Handoff notes. | **Pilot deployment.** |
+
+Estimated effort is about 73 developer-days against 70 available: there is no contingency.
+
+**After the beta:** the remaining 66 reference cases, restructuring of the 1.0 engine, paid
+licensing, several floors in one file, Copy Level-to-Level from a single imported floor.
+
+### Phase 2 open questions
+
+| #   | Question | Blocks | Status |
+| --- | --- | --- | --- |
+| Q22 | Can the AI engine keep a wall's or opening's ID the same between runs of the same floor? | P14 | **OPEN — to the AI team, answer needed by week 4.** |
+| Q23 | Who at PointKnown confirms a changed reference result, and in what form do they want the evidence? | P10 | **OPEN — to PointKnown, needed by week 4.** |
+| Q24 | Do new levels get the right elevation in a metric document? `RevitDocument.cs:3700` sets it through a text value that depends on display units and locale. | Direct Build levels | **OPEN — found by reading; verify in Revit in weeks 1-2.** |
+| Q25 | How many 2017 reference results does Revit 2026 reproduce unchanged? | P10, P17 | **OPEN — measured in weeks 1-2.** |
+| Q26 | Is the SoftwareKey licensing account and the pay-as-you-go server still in service? | Post-beta licensing | **OPEN — to PointKnown. Not needed for the pilot (P9).** |
+
+### Phase 2 risks
+
+| #   | Risk | Mitigation |
+| --- | --- | --- |
+| R18 | A test host inside Revit 2026 on .NET 8 is unproven. | Prove it in week 1; fallback is a custom add-in runner and a heavier manual checklist (about one extra week). |
+| R19 | Revit 2026 wall-join geometry differs from 2017, so correct behaviour fails the old reference results. | Triage each difference as replay artefact, Revit change or plugin defect; PointKnown confirms before a result changes (P10). |
+| R20 | The plan has no contingency. | P14 is the named first cut. |
+| R21 | The frozen 1.0 engine meets input it was not written for (centreline imported walls, angled walls). | P12; in-Revit checks of each supported 1.0 tool on imported models at every milestone. |
+
+---
+
 ## 5. Discrepancies & Concerns (flag early — read before Epics 1, 2, 5, 6)
 
 These are real mismatches between the delivered JSON and what the plugin needs. **Items marked
@@ -1503,7 +1592,7 @@ These are real mismatches between the delivered JSON and what the plugin needs. 
 
 | #   | Question | Blocks | **Resolution** |
 | --- | --- | --- | --- |
-| Q1  | Add absolute wall start/end XY points to the JSON, or fix corner-angle semantics? | Epic 5 | **OPEN — sent to AI-engine team** (Appendix A). Preferred: emit start/end XY points. Until answered, Epic 5 cannot complete. **Architect's note (do not re-open):** the engine *already* reconstructs absolute geometry from the length+angle chain — first wall at origin from compass azimuth + length ([RevitDocument.cs:541-572]), subsequent walls via `CornerAngle` ([RevitDocument.cs:418-422]). So the **fallback (correct angles) is directly consumable with no new geometry code**; XY remains the more robust ask because the plugin could then derive angles itself. Either fix unblocks Epic 5; the blocker is the *contract*, not the engine. |
+| Q1  | Add absolute wall start/end XY points to the JSON, or fix corner-angle semantics? | Epic 5 | **✅ RESOLVED by contract v2.0** — the AI engine emits absolute wall `StartMeters` / `EndMeters` (Appendix A was the request). Epic 5 was completed on that basis. **Architect's note (do not re-open):** the engine *already* reconstructs absolute geometry from the length+angle chain — first wall at origin from compass azimuth + length ([RevitDocument.cs:541-572]), subsequent walls via `CornerAngle` ([RevitDocument.cs:418-422]). So the **fallback (correct angles) is directly consumable with no new geometry code**; XY remains the more robust ask because the plugin could then derive angles itself. Either fix unblocks Epic 5; the blocker is the *contract*, not the engine. |
 | Q2  | First-wall corner angle: ignore it? | Epic 2/5 | **Follow PKNAIL 1.0** — the first wall has no corner angle in 1.0 (`IsFirstWall` ⇒ no predecessor); orientation comes from `FirstWallCompassDirection` + `IsScanFromInterior`. The JSON's `4.712` is ignored. |
 | Q3  | Default door & window families + `FamilyDefIdx` map? | Epic 6 | **Use PKNAIL 1.0 behavior** — resolve `FamilyDefIdx` against `ProjectSurveyFamilyDefs` exactly as 1.0 does (the index into the project's family-def list); follow 1.0's default-family selection. |
 | Q4  | Metering: per-import or per-element? | Epic 3 | **Per element (exact 1.0 behavior)** — `RecordUsage` before each placed wall/opening; import stops if balance is exhausted mid-run. |
@@ -1537,7 +1626,7 @@ These are real mismatches between the delivered JSON and what the plugin needs. 
 | --- | --- | --- | --- |
 | Q18 | Replace the v2 engine path with a Direct Build path (native Revit API, no survey engine) as the default for files with wall coordinates? | Epic 13 | **✅ YES (user, 2026-10-12).** v1 keeps the survey chain. Direct Build ignores `FamilyDefIdx` (deprecated) and sizes a type from the first wall-hosted family: a deliberate departure from Q3 for v2 files until 12c selects families by `OpeningType`. |
 | Q19 | Revit family conventions used to apply AI door handing: the leaf swings toward `FacingOrientation`; `HandOrientation` points from hinge to latch. | Epic 13 gate | **✅ CONFIRMED (2026-11-07).** Swing: `DoorSwingsTowardFacing = true`. Hinge: `HandPointsAwayFromHinge = false` (the hand points at the hinge). Checked on the PKNAIL "Single" family in the L1 plan of the 1_v2 import: wall 9 door hinged on the east jamb swinging north, both wall 6 doors hinged on the jamb nearest wall 5 swinging east, as in `expected_plan.png`. |
-| Q21 | **1.0 Activate Wall at a T-junction can mirror a re-hosted door.** Seen 2026-11-07 in a PKNAIL-template project after the 1_v2 import: Activate Wall on wall 6 split it at the junction with wall 5 (3.959 m + 0.998 m) and re-created its three doors (`wallDefinition.CreateNewWall` → `CreateInstanceOnNewHostWallAbsolute`, flags copied from the old instance). The 622 mm door came back hinged on the south jamb instead of the north one; its `HandFlipped` changed False → True; the 651 mm door and the sliding door were unchanged. The same split in a default-template project left every flag as it was. The import itself is correct in both templates (plan and dump checked before Activate Wall). **Controlled repeat the same day (PKNAIL template and default template, dump before and after Activate Wall on wall 6): the split re-created all three doors with identical flags and positions; nothing mirrored.** `splitWall` keeps each segment in the original direction and `CreateInstance` re-applies the stored flags, which matches. The one mirrored case was seen in a session where the wall had been selected with Revit's own flip control (⇆) showing while Activate Wall was being tried; flipping the wall is the likely cause. | 1.0 tools, not the import | **Not reproduced; closed unless it recurs.** If it does: dump before/after and note every click on the wall. |
+| Q21 | **1.0 Activate Wall at a T-junction can mirror a re-hosted door.** Seen 2026-11-07 in a PKNAIL-template project after the 1_v2 import: Activate Wall on wall 6 split it at the junction with wall 5 (3.959 m + 0.998 m) and re-created its three doors (`wallDefinition.CreateNewWall` → `CreateInstanceOnNewHostWallAbsolute`, flags copied from the old instance). The 622 mm door came back hinged on the south jamb instead of the north one; its `HandFlipped` changed False → True; the 651 mm door and the sliding door were unchanged. The same split in a default-template project left every flag as it was. The import itself is correct in both templates (plan and dump checked before Activate Wall). **Controlled repeat the same day (PKNAIL template and default template, dump before and after Activate Wall on wall 6): the split re-created all three doors with identical flags and positions; nothing mirrored.** `splitWall` keeps each segment in the original direction and `CreateInstance` re-applies the stored flags, which matches. The one mirrored case was seen in a session where the wall had been selected with Revit's own flip control (⇆) showing while Activate Wall was being tried; flipping the wall is the likely cause. | 1.0 tools, not the import | **RE-OPENED 2026-11-29 (code review, not yet re-run in Revit).** Two findings: (1) Activate Wall always takes the wall-modifying path (`RevitDocument.cs:463`, `CreateFaceModifyWalls`), so splitting an imported wall at a T-junction is by design in 1.0, whatever the wall's state; (2) walls re-created by a split are always made unflipped (`RevitDocument.cs:5682`), so a wall that was flipped before the split comes back with its doors mirrored. This agrees with the 2026-11-07 observation that the mirrored case involved the wall's flip control, but makes it a code gap, not user error. Phase 2 rule P12 (selecting an imported wall never changes its geometry) removes the split; carrying the flip state across a split is a named engine fix (P11). Verify both in Revit. |
 | Q20 | Should Direct Build honour `FamilyDefIdx` after all? Q18 ignored it on purpose; the 2026-11-06 Revit check reported it as a bug (4 sliding doors built as swing doors). | Epic 13b | **✅ YES (user, 2026-11-07; verified in Revit: 4 × PKNail Sliding, 3 × PKNail Single, 6 × PKNail Fixed, centres within 1 mm).** Implemented as 12c.2 says: `OpeningType` chooses the PKNAIL family first; `FamilyDefIdx` is used when `OpeningType` is absent or matches nothing; a project with no PKNAIL survey families keeps the Q18 behaviour (first wall-hosted family). Side effect to confirm: older v2 files (all `FamilyDefIdx = 0`) now get the first PKNAIL door/window family ("Single" / "Fixed") in a PKNAIL template instead of the stock `M_Single-Flush` / `M_Fixed`. The v2.1 note to the AI team still says "do not send `FamilyDefIdx`"; prefer `OpeningType`. |
 
 > **Q2/Q3 action:** before coding Epics 2/6, trace the exact PKNAIL 1.0 code paths (`SurveyWallPrep`
