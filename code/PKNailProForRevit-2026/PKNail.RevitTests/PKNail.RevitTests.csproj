@@ -19,6 +19,13 @@
     <UseWPF>true</UseWPF>
   </PropertyGroup>
 
+  <!-- Every run gets its own Revit process, closed again afterwards. A Revit left open by an earlier
+       run keeps the plugin assembly it loaded then, so later runs would test stale code. -->
+  <ItemGroup>
+    <AssemblyMetadata Include="NUnit.Open" Value="true" />
+    <AssemblyMetadata Include="NUnit.Close" Value="true" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
     <PackageReference Include="NUnit" Version="3.13.3" />
