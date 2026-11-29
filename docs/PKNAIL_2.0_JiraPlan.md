@@ -1482,7 +1482,7 @@ milestones and a two-week pilot period. One plugin developer, full-time.
 | P8  | 1.0 tools supported on imported models: Set Coord Sys, Activate Wall, manual capture of walls, doors and windows, Convert Walls, Copy Level-to-Level (as-is; limits documented). Capture Line and generic wall-hosted objects stay available but are not promised. |
 | P9  | The pilot build is time-limited, with licensing and metering off. This sets Q4 aside for the pilot only. |
 | P10 | 1.0 reference cases: all 116 running on Revit 2026 is the goal; about 50 by week 12 (about 30 developer-days), the rest after the beta. No reference result is changed without PointKnown's confirmation. |
-| P11 | The 1.0 engine changes only through small named fixes, each made after the reference cases for that area are running. No restructuring of `RevitDocument` during the beta. |
+| P11 | The 1.0 engine changes only through small named fixes, each made after the reference cases for that area are running. No restructuring of `RevitDocument` during the beta. Every fix is recorded in [PKNAIL_1.0_Engine_Changes.md](PKNAIL_1.0_Engine_Changes.md). |
 | P12 | Selecting an imported wall never changes its geometry (Activate Wall and keypad navigation). |
 | P13 | Imported elements carry the AI engine's ID in a dedicated PKNAIL parameter. |
 | P14 | Update in place by ID (re-importing a floor into a model that already holds it, keeping the user's corrections) replaces the confidence review aids. It is built only if the AI team confirms stable IDs by week 4, and it is the first item cut if the plan slips. Until then Q5 stands. |
@@ -1517,7 +1517,7 @@ licensing, several floors in one file, Copy Level-to-Level from a single importe
 | --- | --- | --- | --- |
 | Q22 | Can the AI engine keep a wall's or opening's ID the same between runs of the same floor? | P14 | **OPEN — to the AI team, answer needed by week 4.** |
 | Q23 | Who at PointKnown confirms a changed reference result, and in what form do they want the evidence? | P10 | **OPEN — to PointKnown, needed by week 4.** |
-| Q24 | Do new levels get the right elevation in a metric document? `RevitDocument.cs:3700` sets it through a text value that depends on display units and locale. | Direct Build levels | **OPEN — found by reading; verify in Revit in weeks 1-2.** |
+| Q24 | Do new levels get the right elevation in a metric document? `RevitDocument.cs:3700` sets it through a text value that depends on display units and locale. | Direct Build levels | **CONFIRMED and fixed 2026-11-29** (in-Revit test: a level planned at 2.75 m was created at 0.009 m in metric projects). Recorded as EF-001 in [PKNAIL_1.0_Engine_Changes.md](PKNAIL_1.0_Engine_Changes.md). |
 | Q25 | How many 2017 reference results does Revit 2026 reproduce unchanged? | P10, P17 | **OPEN — measured in weeks 1-2.** |
 | Q26 | Is the SoftwareKey licensing account and the pay-as-you-go server still in service? | Post-beta licensing | **OPEN — to PointKnown. Not needed for the pilot (P9).** |
 
