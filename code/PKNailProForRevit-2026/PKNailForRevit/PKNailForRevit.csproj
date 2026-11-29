@@ -8,7 +8,9 @@
     <AssemblyName>PKNailForRevit</AssemblyName>
     <RootNamespace>PKNailForRevit</RootNamespace>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
-    <Nullable>disable</Nullable>
+    <!-- Epic 11d: annotations-only so the whole (legacy) plugin can use `?` without a nullable-warning
+         flood; the AI-import bridge files opt into full `#nullable enable` per-file for real null-safety. -->
+    <Nullable>annotations</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <ProjectGuid>{EB0835DD-2B0A-42DC-B64D-909938BDC421}</ProjectGuid>
     <AppDesignerFolder>Properties</AppDesignerFolder>
@@ -44,6 +46,27 @@
     <DefineConstants>TRACE</DefineConstants>
   </PropertyGroup>
 
+  <!-- Evaluation: an optimized, Release-quality build for third-party review (independent consultants,
+       client acceptance testing) on machines that have no PKNail license.
+
+       Identical to Release EXCEPT that it defines BYPASS_LICENSE_CHECK and BYPASS_UPDATE_CHECK:
+         * BYPASS_LICENSE_CHECK  - PKLicense reports valid without activation, and RecordUsage always
+           returns true. Without this the ribbon's CommandsAvailability gate (which requires
+           IsLicenseValid) leaves every PKNail button - including "Import AI Model" - greyed out, so
+           the plugin cannot be exercised at all on an unlicensed machine.
+         * BYPASS_UPDATE_CHECK   - no phone-home to the PointKnown update service from a reviewer's box.
+       The splash screen is deliberately NOT bypassed, so an Evaluation build still looks and behaves
+       like the shipping product.
+
+       Release / Deploy / Deploy64 are untouched and remain fully licensed and metered. Never ship an
+       Evaluation build to customers - it performs no licensing or usage accounting. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Evaluation'">
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>bin\Evaluation\</OutputPath>
+    <DefineConstants>TRACE;BYPASS_LICENSE_CHECK;BYPASS_UPDATE_CHECK</DefineConstants>
+  </PropertyGroup>
+
   <!-- Local DLL references -->
   <ItemGroup>
     <!-- NuGet packages -->
@@ -70,6 +93,8 @@
   <!-- Project references -->
   <ItemGroup>
     <ProjectReference Include="..\Json\Json.csproj" />
+    <!-- Epic 3: Revit-free AI-import model + mapping layer (net8.0). net8.0-windows can reference net8.0. -->
+    <ProjectReference Include="..\PKNail.AiImport\PKNail.AiImport.csproj" />
   </ItemGroup>
   <!-- PKLicenseSrc files linked from outside project directory -->
   <ItemGroup>
@@ -128,6 +153,21 @@
       <LastGenOutput>Resources.Designer.cs</LastGenOutput>
       <SubType>Designer</SubType>
     </EmbeddedResource>
+  </ItemGroup>
+
+  <!-- Ribbon icons are loaded at runtime via WPF pack:// URIs
+       (e.g. pack://application:,,,/PKNailForRevit;component/Resources/activateWall.png).
+       They MUST be embedded as WPF Resource items; the SDK-style migration dropped this, which
+       made getImage() throw and aborted OnStartup before the ribbon finished building. -->
+  <ItemGroup>
+    <Resource Include="Resources\*.png" />
+  </ItemGroup>
+
+  <!-- PKNail shared parameter definitions, embedded so the add-in can bind its project parameters at
+       runtime on any document (removes the dependency on a PKNail-templated project). -->
+  <ItemGroup>
+    <None Remove="RevitFiles\PKNailSharedParameters.txt" />
+    <EmbeddedResource Include="RevitFiles\PKNailSharedParameters.txt" />
   </ItemGroup>
 
 </Project>

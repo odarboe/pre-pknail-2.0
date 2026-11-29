@@ -7,10 +7,13 @@ using Autodesk.Revit.DB;
 using Autodesk.Revit.ApplicationServices;
 
 using G2D = PKNailForRevit.Geometry2D;
+using AiActivation = PKNail.AiImport.Mapping.WallActivationGeometry;
 
 namespace PKNailForRevit
 {
-    public sealed class RevitDocument : IProjectModel
+    // The AI-import surface (v2 absolute placement, engine activation, warning capture, the re-import
+    // guard, and the RAII TransactionScope) lives in the partial file RevitDocument.AiImport.cs (Epic 11c).
+    public sealed partial class RevitDocument : IProjectModel, IAiImportTarget
     {
         #region Data Members
         private Application m_revitApp;
@@ -22,6 +25,7 @@ namespace PKNailForRevit
         private bool m_isTrialTxn;
         private View3D m_view3D;
         private System.Threading.AutoResetEvent m_txnErrorSignal;
+        // m_importWarnings (used by the shared failuresPreprocessor) lives in RevitDocument.AiImport.cs.
         #endregion
 
         public RevitDocument(Application revitApp, Document doc)
@@ -56,6 +60,149 @@ namespace PKNailForRevit
         public CommandResult Finalize(ref string msg)
         {
             return CommandResult.Succeeded;
+        }
+
+        // Parameters that live on family TYPES (read from FamilySymbol/WallType); everything else is
+        // an instance parameter. Names match the PKNail shared parameter definitions ("PKNail " prefix).
+        private static readonly System.Collections.Generic.HashSet<string> sm_typeParamNames =
+            new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+            {
+                @"PKNail Family Category", @"PKNail Family", @"PKNail Family Order",
+                @"PKNail Family Lateral Orientation", @"PKNail Family Facing Orientation",
+                @"PKNail Wall Type Unknown Width"
+            };
+
+        // Names of the definitions in the embedded PKNail shared parameter file, once it has been read.
+        private static System.Collections.Generic.HashSet<string> sm_sharedParamNames = null;
+
+        // Names of every parameter bound to the project, shared or not.
+        private System.Collections.Generic.HashSet<string> boundParameterNames()
+        {
+            System.Collections.Generic.HashSet<string> names =
+                new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+            DefinitionBindingMapIterator it = doc.ParameterBindings.ForwardIterator();
+            while (it.MoveNext())
+            { if (it.Key != null) { names.Add(it.Key.Name); } }
+            return names;
+        }
+
+        // IProjectModel interface implementation
+        // Binds any missing PKNail shared parameters to the document so the add-in works on projects that
+        // were NOT created from a PKNail template (the 2017-era templates lose bindings on 2026 upgrade).
+        // A parameter counts as present when one of that NAME is bound, shared or not: the PKNail template
+        // defines some of them as its own project parameters, and binding the shared definition next to
+        // those would leave two parameters with one name (LookupParameter then returns either, which is
+        // how the Capture family list came up empty after an import). Does nothing, and opens no
+        // transaction, when every parameter is already there.
+        public CommandResult EnsureDocumentParameters(ref string msg)
+        {
+            System.Collections.Generic.HashSet<string> boundNames;
+            try
+            {
+                boundNames = boundParameterNames();
+                if (sm_sharedParamNames != null && sm_sharedParamNames.IsSubsetOf(boundNames))
+                { return CommandResult.Succeeded; }
+            }
+            catch (Exception ex)
+            {
+                msg = @"Failed to bind PKNail parameters: " + ex.Message;
+                return CommandResult.Failed;
+            }
+
+            string previousSharedParamFile = app.SharedParametersFilename;
+            try
+            {
+                app.SharedParametersFilename = extractSharedParameterFile();
+
+                DefinitionFile defFile = app.OpenSharedParameterFile();
+                if (defFile == null)
+                { msg = @"Could not open the PKNail shared parameter file."; return CommandResult.Failed; }
+
+                DefinitionGroup group = defFile.Groups.get_Item(@"PKNail");
+                if (group == null)
+                { msg = @"The PKNail shared parameter group was not found."; return CommandResult.Failed; }
+
+                CategorySet instanceCats = buildCategorySet(
+                    BuiltInCategory.OST_ProjectInformation, BuiltInCategory.OST_Walls,
+                    BuiltInCategory.OST_Doors, BuiltInCategory.OST_Windows,
+                    BuiltInCategory.OST_GenericModel, BuiltInCategory.OST_Lines);
+                CategorySet typeCats = buildCategorySet(
+                    BuiltInCategory.OST_Walls, BuiltInCategory.OST_Doors,
+                    BuiltInCategory.OST_Windows, BuiltInCategory.OST_GenericModel);
+
+                System.Collections.Generic.HashSet<string> sharedNames =
+                    new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+                System.Collections.Generic.List<Definition> missing = new System.Collections.Generic.List<Definition>();
+                foreach (Definition def in group.Definitions)
+                {
+                    sharedNames.Add(def.Name);
+                    if (!boundNames.Contains(def.Name)) { missing.Add(def); }
+                }
+                sm_sharedParamNames = sharedNames;
+                if (missing.Count == 0) { return CommandResult.Succeeded; }
+
+                using (Transaction t = new Transaction(doc, @"Bind PKNail Parameters"))
+                {
+                    t.Start();
+                    BindingMap bindings = doc.ParameterBindings;
+                    foreach (Definition def in missing)
+                    {
+                        if (bindings.Contains(def)) { continue; }
+                        bool isType = sm_typeParamNames.Contains(def.Name);
+                        CategorySet cats = isType ? typeCats : instanceCats;
+                        if (cats.IsEmpty) { continue; }
+                        Binding binding = isType
+                            ? (Binding)app.Create.NewTypeBinding(cats)
+                            : (Binding)app.Create.NewInstanceBinding(cats);
+                        try { bindings.Insert(def, binding, GroupTypeId.Data); }
+                        catch { /* already bound, or category does not allow it — leave as-is */ }
+                    }
+                    t.Commit();
+                }
+
+                return CommandResult.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                msg = @"Failed to bind PKNail parameters: " + ex.Message;
+                return CommandResult.Failed;
+            }
+            finally
+            {
+                app.SharedParametersFilename = previousSharedParamFile;
+            }
+        }
+
+        private CategorySet buildCategorySet(params BuiltInCategory[] builtInCategories)
+        {
+            CategorySet set = app.Create.NewCategorySet();
+            foreach (BuiltInCategory bic in builtInCategories)
+            {
+                Category cat = null;
+                try { cat = Category.GetCategory(doc, bic); }
+                catch { cat = null; }
+                if (cat != null && cat.AllowsBoundParameters) { set.Insert(cat); }
+            }
+            return set;
+        }
+
+        private static string extractSharedParameterFile()
+        {
+            System.Reflection.Assembly asm = System.Reflection.Assembly.GetExecutingAssembly();
+            string resName = null;
+            foreach (string n in asm.GetManifestResourceNames())
+            {
+                if (n.EndsWith(@"PKNailSharedParameters.txt", StringComparison.OrdinalIgnoreCase))
+                { resName = n; break; }
+            }
+            if (resName == null)
+            { throw new HardException(@"Embedded PKNail shared parameter file not found."); }
+
+            string tempPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), @"PKNailSharedParameters.txt");
+            using (System.IO.Stream s = asm.GetManifestResourceStream(resName))
+            using (System.IO.FileStream fs = new System.IO.FileStream(tempPath, System.IO.FileMode.Create, System.IO.FileAccess.Write))
+            { s.CopyTo(fs); }
+            return tempPath;
         }
 
         // IProjectModel interface implementation
@@ -3208,6 +3355,19 @@ namespace PKNailForRevit
             List<WallType> retval = new List<WallType>();
             foreach (Element el in FamilyCategoryUtils.GetAllTypesInCategory(doc, FamilyCategory.Walls))
             { if (el is WallType) { retval.Add(el as WallType); } }
+
+            // Fallback for documents not built from a PKNail template (e.g. the AI-model import on a stock
+            // template): if no PKNail-tagged wall types exist, use the document's real Basic wall types so a
+            // type can be matched/duplicated. PKNail-templated docs are unaffected (their tagged set is non-empty).
+            if (retval.Count == 0)
+            {
+                foreach (Element el in new FilteredElementCollector(doc).OfClass(typeof(WallType)).ToElements())
+                {
+                    WallType wt = el as WallType;
+                    if (wt != null && wt.Kind == WallKind.Basic) { retval.Add(wt); }
+                }
+            }
+
             return retval;
         }
 
@@ -3279,6 +3439,14 @@ namespace PKNailForRevit
 
                 // Create a duplicate of the template wall type
                 retval = (WallType)templateWT.Duplicate(wtName);
+
+                // Duplicate() copies every type parameter, including "Type Mark". Inheriting the source's
+                // mark makes the new PKNail type collide with its template (e.g. a stock "Concrete 24"),
+                // which Revit reports as "Elements have duplicate Type Mark values". A freshly created type
+                // conventionally has an empty mark, so clear it on the copy.
+                Parameter dupTypeMark = retval.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_MARK);
+                if (dupTypeMark != null && !dupTypeMark.IsReadOnly && dupTypeMark.StorageType == StorageType.String)
+                { dupTypeMark.Set(string.Empty); }
 
                 // Set the width of the wall (there should only be one structural layer and all other layers should have
                 // zero width)
@@ -3527,9 +3695,12 @@ namespace PKNailForRevit
                     {
                         // Create a new level from the floor to floor elevation
                         double levelElevation = ld.ProjectElev.ValueRevitInternal;
+                        // Level.Create takes the elevation in Revit internal units (feet), the same value
+                        // the existing-level branch below writes to Level.Elevation. It must not be set
+                        // again through the LEVEL_ELEV parameter as text: SetValueString reads the number
+                        // in the project's display units, so in a metric project 9.02 (feet) became
+                        // 9.02 mm and every new level landed at the bottom (plan Q24).
                         Level newLevel = Level.Create(doc, levelElevation);
-                        Parameter elevationPara = newLevel.get_Parameter(BuiltInParameter.LEVEL_ELEV);
-                        elevationPara.SetValueString(levelElevation.ToString());
                         newLevel.Name = ld.Name;
                         ld.ElementId = newLevel.Id.ToString();
 
@@ -5325,7 +5496,12 @@ namespace PKNailForRevit
                 { if (iter.Current.Name == familySymbolName) { sym = iter.Current as FamilySymbol; break; } }
 
                 if (sym == null)
-                { throw new HardException(@"Family """ + familySymbolName + @""" must be loaded into this project"); }
+                {
+                    // The survey sprite is a non-essential visual direction indicator that ships in the
+                    // PKNail template. On documents without it (e.g. AI-model import into a stock template),
+                    // skip the sprite rather than failing the whole wall placement.
+                    return;
+                }
                 if (!sym.IsActive){ sym.Activate(); }
                 FamilyInstance sprite = revitDoc.doc.Create.NewFamilyInstance(spriteLoc, sym, lvl,
                                                                               Autodesk.Revit.DB.Structure.StructuralType.NonStructural);
@@ -5420,8 +5596,6 @@ namespace PKNailForRevit
 
             private static ElementFilter getCategoryFilter(Document doc, string familyCategory)
             {
-                Parameter p = getCategoryParameter(doc);
-                ParameterValueProvider pvp = new ParameterValueProvider(p.Id);
                 string familyCategoryFilterVal = familyCategory;
                 string altFamilyCategoryFilterVal = null;
                 if (familyCategory.IsWalls())
@@ -5445,25 +5619,33 @@ namespace PKNailForRevit
                     altFamilyCategoryFilterVal = FamilyCategory.LinesAlt;
                 }
 
-                FilterStringRule rule = new FilterStringRule(pvp, new FilterStringEquals(), familyCategoryFilterVal);
-                ElementParameterFilter familyCategoryFilter = new ElementParameterFilter(rule);
-                if (altFamilyCategoryFilterVal != null)
+                // Normally there is one "PKNail Family Category" parameter. A document that carries two of
+                // that name (see PKNailParameter.getParameterbyName) holds the values in only one of them,
+                // so a type matches if either one has the wanted value.
+                List<ElementFilter> filters = new List<ElementFilter>();
+                foreach (Parameter p in getCategoryParameters(doc))
                 {
-                    FilterStringRule altRule = new FilterStringRule(pvp, new FilterStringEquals(), altFamilyCategoryFilterVal);
-                    ElementParameterFilter altFamilyCategoryFilter = new ElementParameterFilter(altRule);
-                    return new LogicalOrFilter(familyCategoryFilter, altFamilyCategoryFilter);
+                    ParameterValueProvider pvp = new ParameterValueProvider(p.Id);
+                    FilterStringRule rule = new FilterStringRule(pvp, new FilterStringEquals(), familyCategoryFilterVal);
+                    filters.Add(new ElementParameterFilter(rule));
+                    if (altFamilyCategoryFilterVal != null)
+                    {
+                        FilterStringRule altRule = new FilterStringRule(pvp, new FilterStringEquals(), altFamilyCategoryFilterVal);
+                        filters.Add(new ElementParameterFilter(altRule));
+                    }
                 }
-                else
-                { return familyCategoryFilter; }
+                return (filters.Count == 1) ? filters[0] : new LogicalOrFilter(filters);
             }
 
-            private static Parameter getCategoryParameter(Document doc)
+            private static IList<Parameter> getCategoryParameters(Document doc)
             {
                 // Grab an arbitrary wall type for the purpose of getting the parameter
                 FilteredElementCollector wtcoll = new FilteredElementCollector(doc);
                 wtcoll.WhereElementIsElementType().OfCategory(BuiltInCategory.OST_Walls);
-                Parameter retval = PKNailParameter.FamilyCategory.GetParameterObject(wtcoll.FirstElement());
-                if (retval == null)  { throw new HardException(@"Parameter ""PKNail Family Category"" is undefined in WallType"); }
+                Element wt = wtcoll.FirstElement();
+                IList<Parameter> retval = (wt != null) ? PKNailParameter.FamilyCategory.GetParameterObjects(wt) : null;
+                if (retval == null || retval.Count == 0)
+                { throw new HardException(@"Parameter ""PKNail Family Category"" is undefined in WallType"); }
                 return retval;
             }
         }
@@ -6373,7 +6555,7 @@ namespace PKNailForRevit
             // over all the angles, whenever this happens, it is intended
             // There is a failure named "BuiltinFailures.InaccurateFailures.InaccurateWall"
             // but once again it does not match
-            protected static Guid sm_inaccurateWallFailureGuid = new Guid(@"fb1d4583-6b62-4ccb-9cb8-7c2e849b4d43");
+            internal static Guid sm_inaccurateWallFailureGuid = new Guid(@"fb1d4583-6b62-4ccb-9cb8-7c2e849b4d43");
 
             public failuresPreprocessor(RevitDocument revitDoc, System.Threading.AutoResetEvent txnErrorSignal)
             {
@@ -6429,6 +6611,15 @@ namespace PKNailForRevit
                         {
                             if (fId.Guid.Equals(sm_inaccurateWallFailureGuid))
                             {
+                                failuresAccessor.DeleteWarning(fma);
+                                retval = FailureProcessingResult.ProceedWithCommit;
+                            }
+                            else if (m_revitDoc.m_importWarnings != null && fma.GetSeverity() == FailureSeverity.Warning)
+                            {
+                                // Epic 7: during an AI import, collect the warning into the import report and
+                                // dismiss it, rather than blocking the batch with a modal dialog. Errors still
+                                // fall through to the failure path below (they must roll the import back).
+                                m_revitDoc.m_importWarnings.Add(fma.GetDescriptionText());
                                 failuresAccessor.DeleteWarning(fma);
                                 retval = FailureProcessingResult.ProceedWithCommit;
                             }

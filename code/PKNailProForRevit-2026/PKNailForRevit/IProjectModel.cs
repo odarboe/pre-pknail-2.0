@@ -9,6 +9,14 @@ namespace PKNailForRevit
         CommandResult Initialize(ref string msg);
         CommandResult Finalize(ref string msg);
 
+        // Ensures the PKNail shared/project parameters exist in the document, binding any that are
+        // missing (so the add-in works on documents not created from a PKNail template).
+        CommandResult EnsureDocumentParameters(ref string msg);
+
+        // Ensures the document has a usable default 3D view, creating an isometric one if none exists. The
+        // engine derives wall-face geometry from a default 3D view, so opening hosting needs one present.
+        CommandResult EnsureDefault3DView(ref string msg);
+
         CommandResult InitializeTransaction(ref string msg);
         CommandResult SetTransactionName(string name, ref string msg);
         CommandResult StartTransaction(ref string msg);
@@ -23,6 +31,47 @@ namespace PKNailForRevit
         CommandResult SurveyWallPrep(SurveyDirection dir, out CommandContext cmdContext,
                                      out WallSurveyParams wsParams, ref string msg);
         CommandResult SurveyWall(CommandContext cmdContext, WallSurveyParams wsParams, ref string msg);
+
+        // Direct absolute wall placement for the v2 AI contract (independent walls at real plan
+        // coordinates, NOT a connected survey chain). Coordinates are in METERS; the implementation
+        // converts to Revit internal feet. Must run inside a transaction group already opened by the
+        // caller (the importer) — the implementation opens/commits only its own inner transaction.
+        CommandResult CreateWallAbsolute(double startXMeters, double startYMeters,
+                                         double endXMeters, double endYMeters,
+                                         Distance thickness, Distance height, int levelIdx,
+                                         out long wallElementId, ref string msg);
+
+        // Direct opening (window/door) hosting on an absolute-placed wall for the v2 AI contract. The
+        // opening is placed at <paramref name="locationFromStartMeters"/> measured from the host wall's
+        // start point, along its location line. Dimensions are Distances (feet internally). Must run inside
+        // a transaction group already opened by the caller — the implementation opens/commits only its own
+        // inner transaction (like CreateWallAbsolute).
+        CommandResult CreateOpeningOnWall(long wallElementId, double locationFromStartMeters,
+                                          Distance width, Distance height, Distance sillHeight,
+                                          bool isDoor, out long openingElementId, ref string msg);
+
+        // Epic 7 (validation / human-in-the-loop): while an AI import runs, Revit warnings raised when
+        // placing walls/openings (e.g. "insert conflicts with joined wall") are COLLECTED into a list
+        // instead of surfaced as blocking modal dialogs the user must click through. The importer calls
+        // BeginImportWarningCapture after opening its transaction group and EndImportWarningCapture before
+        // committing; the returned strings are folded into the import report. Outside a capture scope
+        // behaviour is unchanged (warnings surface normally).
+        void BeginImportWarningCapture();
+        IReadOnlyList<string> EndImportWarningCapture();
+
+        // 1.0-adaptation for the v2 absolute path: make an absolute-placed wall the engine's active/reference
+        // wall so the proven SurveyWallHostedObjectPrep -> SurveyWallHostedObject flow hosts openings on it
+        // (family-def resolution + hinge/swing/facing), instead of a re-implemented direct placement.
+        // interiorFace: the scan surveyed the interior face (IsScanFromInterior). nearEndIsStart: opening
+        // locations are measured from the wall's start point.
+        CommandResult ActivateWallById(long wallId, bool interiorFace, bool nearEndIsStart, ref string msg);
+
+        // Roll back a dangling inner transaction without touching the transaction group, so the batch
+        // importer can discard one failed opening's partial changes and continue (best-effort openings).
+        void AbortPendingTransaction();
+
+        // True when the document already contains PKNAIL-created walls (re-import guard, Q5).
+        bool HasPKNailWalls();
 
         CommandResult SurveyLinePrep(SurveyDirection dir, bool isParallel, out CommandContext cmdContext,
                                      out LineSurveyParams lsParams, ref string msg);

@@ -53,6 +53,7 @@ namespace PKNailForRevit
         private ExternalEvent m_keypadCommandEvent = null;
         private AutoResetEvent m_txnErrorSignal;
         private Thread m_txnMonitorThread;
+        private volatile bool m_txnMonitorStop = false;
         private const int cm_splashLicenseTimeout = 2;  // seconds
         private const int cm_splashLoadingTimeout = 2;  // seconds
 
@@ -77,6 +78,7 @@ namespace PKNailForRevit
         private const string cm_cmdNameSurveyHostedObject = @"Wall-Hosted Object";
         private const string cm_cmdNameCopyObjects = @"Copy Level-to-Level";
         private const string cm_cmdNameConvertUnknownWidthWalls = @"Convert Walls";
+        private const string cm_cmdNameImportAiModel = "Import AI\nModel";
         private const string cm_cmdNameSettings = @"Settings";
 
         private string m_currentRFKeymapPage = @"";
@@ -315,6 +317,16 @@ namespace PKNailForRevit
 
         internal Result SetCoordinateSystemCommand_Txn(ExternalCommandData cmdData, ref string message)
         { return executeInTxn(setCoordinateSystemCommand_Execute, cmdData, cm_cmdNameActivateWall, ref message); }
+
+        // Per-element usage metering for the AI import (Q4 — mirror 1.0: RecordUsage before each placed
+        // wall/opening). Returns a delegate the importer invokes per element; false means the balance is
+        // exhausted and the import should stop. In BYPASS_LICENSE_CHECK/debug builds RecordUsage returns
+        // true (no metering), so this does not interfere with development imports.
+        internal Func<bool> CreateImportUsageRecorder(IProjectModel proj)
+        {
+            if (m_license == null) { return () => true; }
+            return () => m_license.RecordUsage(proj.DocumentSettings.ProjectName, m_appSettings.UserName);
+        }
 
         private Result setCoordinateSystemCommand_Execute(UIDocument uidoc, IProjectModel proj, ref string message)
         { return toRevitCmdResult(proj.SetCoordinateSystemFromWall()); }
@@ -632,6 +644,21 @@ namespace PKNailForRevit
             return Result.Succeeded;
         }
 
+        // The PKNail tools keep their data in project parameters. A project that has not been through
+        // "Import AI Model" can lack some of them (the 2026 PKNail template does), and every tool then
+        // stops with 'Parameter "PKNail ..." is undefined'. Bind the missing ones before the command's
+        // transaction group opens; this does nothing once they exist. If binding fails the command still
+        // runs and reports the missing parameter itself. The tools also read wall-face geometry through a
+        // default (non-perspective) 3D view; a stock template may only have a perspective one, which
+        // stopped Activate Wall with "No default 3D view in document", so one is created when missing.
+        private static void ensureProjectParameters(IProjectModel proj)
+        {
+            if (proj == null) { return; }
+            string ignored = @"";
+            proj.EnsureDocumentParameters(ref ignored);
+            proj.EnsureDefault3DView(ref ignored);
+        }
+
         private delegate Result ExecuteCmdWithDirection(UIDocument uidoc, IProjectModel proj, SurveyDirection dir, ref string message);
 
         private Result executeInTxn(ExecuteCmdWithDirection exec, ExternalCommandData cmdData, string txnName, ref string msg)
@@ -644,6 +671,7 @@ namespace PKNailForRevit
             if (cmdData.Application != null) { setAppContext(cmdData.Application); }
 
             IProjectModel proj = projectModel();
+            ensureProjectParameters(proj);
 
             if (proj != null)
             {
@@ -743,6 +771,7 @@ namespace PKNailForRevit
             if (cmdData.Application != null) { setAppContext(cmdData.Application); }
 
             IProjectModel proj = projectModel();
+            ensureProjectParameters(proj);
 
             if (proj != null)
             {
@@ -961,8 +990,10 @@ namespace PKNailForRevit
             m_license.StartBackgroundPostUsageRecordsThread();
 
             m_txnErrorSignal = new AutoResetEvent(false);
+            m_txnMonitorStop = false;
             m_txnMonitorThread = new Thread(new ThreadStart(transactionMonitorThreadWorker));
             m_txnMonitorThread.Name = @"txnMonitor";
+            m_txnMonitorThread.IsBackground = true;
             m_txnMonitorThread.Start();
 
             m_autoSaveActionCount = 0;
@@ -988,8 +1019,17 @@ namespace PKNailForRevit
             }
 
             m_license.StopBackgroundPostUsageRecordsThread();
-            // TODO: shutdown this thread gracefully
-            if (m_txnMonitorThread != null) { m_txnMonitorThread.Abort(); }
+
+            // Stop the transaction-monitor thread gracefully. Thread.Abort() is unsupported on .NET 8
+            // and throws PlatformNotSupportedException — which, escaping on shutdown, made Revit flag the
+            // add-in as crashed and disable it (re-adding <SuppressedWarning> to the manifest).
+            if (m_txnMonitorThread != null)
+            {
+                m_txnMonitorStop = true;
+                try { m_txnErrorSignal?.Set(); } catch { }
+                try { m_txnMonitorThread.Join(2000); } catch { }
+                m_txnMonitorThread = null;
+            }
         }
 
         private void setDocumentEventHandlers(UIControlledApplication revitApp)
@@ -1261,6 +1301,12 @@ namespace PKNailForRevit
             pb.LargeImage = getImage(@"pack://application:,,,/PKNailForRevit;component/Resources/changeKeypadMap.png");
             pb.AvailabilityClassName = @"PKNailForRevit.CommandsAvailability";
 
+            // Epic 3: import an AI-engine JSON model. Text-only button (no bespoke icon resource) to keep
+            // the ribbon registration low-risk; reuses CommandsAvailability (needs an open project doc).
+            pb = (PushButton)m_ribbonPanel.AddItem(new PushButtonData(cm_cmdNameImportAiModel, cm_cmdNameImportAiModel,
+                                                   assembly, @"PKNailForRevit.ImportAiModelCommand"));
+            pb.AvailabilityClassName = @"PKNailForRevit.CommandsAvailability";
+
             pb = (PushButton)m_ribbonPanel.AddItem(new PushButtonData(cm_cmdNameSettings, cm_cmdNameSettings,
                                                    assembly, @"PKNailForRevit.SettingsDlgCommand"));
             pb.LargeImage = getImage(@"pack://application:,,,/PKNailForRevit;component/Resources/settings.png");
@@ -1278,6 +1324,8 @@ namespace PKNailForRevit
 
         private void ControlledApplication_DocumentCreated(object sender, DocumentCreatedEventArgs e)
         {
+          try
+          {
             if (IsLicenseValid && e.Status == RevitAPIEventStatus.Succeeded && !e.Document.IsFamilyDocument)
             {
                 IProjectModel proj = new RevitDocument(e.Document.Application, e.Document);
@@ -1310,6 +1358,14 @@ namespace PKNailForRevit
                     if (msg.Length > 0) { System.Windows.Forms.MessageBox.Show(msg); }
                 }
             }
+          }
+          catch (Exception ex)
+          {
+              // A document-event handler must never throw into Revit (Revit flags the add-in as crashed
+              // and disables it). A new project that is not PKNail-initialized (no bound parameters) hits
+              // this until the user runs an import; swallow it.
+              System.Diagnostics.Trace.WriteLine(@"PKNail DocumentCreated handler: " + ex.Message);
+          }
         }
 
         private void controlledApplication_DocumentOpened(object sender, DocumentOpenedEventArgs e)
@@ -1449,9 +1505,10 @@ namespace PKNailForRevit
 
         private void transactionMonitorThreadWorker()
         {
-            while (true)
+            while (!m_txnMonitorStop)
             {
                 m_txnErrorSignal.WaitOne();
+                if (m_txnMonitorStop) { break; }
                 Sounds.Hand.Play();
             }
         }
