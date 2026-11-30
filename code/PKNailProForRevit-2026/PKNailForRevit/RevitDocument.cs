@@ -3777,24 +3777,38 @@ namespace PKNailForRevit
             return (T)fetchObjOfType(typeof(T), boundElement, createIfNone);
         }
 
-        // Maps class names to their historical shared parameter storage names (handles class renames)
-        private static readonly Dictionary<string, string> s_typeToParamName = new Dictionary<string, string>
+        // A stored object lives in the text parameter "PKNail <class name>". That is the name PKNAIL 1.0
+        // projects and the PKNAIL templates carry (for example "PKNail DocumentSettings").
+        // The shared parameter file, which supplies parameters a project lacks, names the settings
+        // parameter "PKNail Settings" instead, so that name is the fallback: it is used only when the
+        // project has no "PKNail DocumentSettings" parameter, or that one is empty and the fallback is
+        // not (engine change EF-002).
+        private static readonly Dictionary<string, string> s_typeToFallbackParamName = new Dictionary<string, string>
         {
             { "DocumentSettings", "Settings" }
         };
 
-        private static string GetStoredParamName(Type t)
+        private static Parameter storageParameter(Element boundElement, Type t, out string paramName)
         {
-            string name;
-            return s_typeToParamName.TryGetValue(t.Name, out name) ? name : t.Name;
+            paramName = t.Name;
+            Parameter primary = PKNailParameter.GetNamedParameter(boundElement, t.Name);
+
+            string fallbackName;
+            if (!s_typeToFallbackParamName.TryGetValue(t.Name, out fallbackName)) { return primary; }
+            Parameter fallback = PKNailParameter.GetNamedParameter(boundElement, fallbackName);
+            if (fallback == null) { return primary; }
+
+            if (primary == null || (string.IsNullOrEmpty(primary.AsString()) && !string.IsNullOrEmpty(fallback.AsString())))
+            { paramName = fallbackName; return fallback; }
+            return primary;
         }
 
         private JsonSerializable fetchObjOfType(Type t, Element boundElement, bool createIfNone)
         {
             JsonSerializable retval = null;
 
-            string storedName = GetStoredParamName(t);
-            Parameter p = PKNailParameter.GetNamedParameter(boundElement, storedName);
+            string storedName;
+            Parameter p = storageParameter(boundElement, t, out storedName);
             if (p == null)  { throw new HardException(@"Parameter ""PKNail " + storedName + @""" is undefined"); }
             string serialized = p.AsString();
             if (serialized != null && serialized.Length != 0)
@@ -3823,8 +3837,8 @@ namespace PKNailForRevit
         private void storeObject(Element boundElement, JsonSerializable obj)
         {
             string serialized = obj.ToJson();
-            string paramName = GetStoredParamName(obj.GetType());
-            Parameter p = PKNailParameter.GetNamedParameter(boundElement, paramName);
+            string paramName;
+            Parameter p = storageParameter(boundElement, obj.GetType(), out paramName);
             if (p == null)  { throw new HardException(@"Parameter PKNail """ + paramName + @""" is undefined"); }
             p.Set(serialized);
         }
